@@ -6,6 +6,7 @@ yt-dlp is imported lazily so the processor still starts, and still converts file
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shutil
@@ -13,18 +14,30 @@ from typing import Optional
 
 from .errors import JobError
 
+log = logging.getLogger(__name__)
+
 # Formats a Telegram bot can actually deliver: one file, no separate audio track, no live stream.
 MAX_FORMATS = 12
 
 # h264 (avc1) + aac (mp4a) first: AV1 and Opus play on new phones only, and an old Android or the Telegram player
-# chokes on them. Fall back step by step, then re-encode with ffmpeg if nothing h264 exists at all.
-FORMAT_SELECTOR = (
-    "bv*[vcodec^=avc1]+ba*[acodec^=mp4a]"
-    "/b[vcodec^=avc1][acodec^=mp4a]"
-    "/bv*[ext=mp4]+ba[ext=m4a]"
-    "/b[ext=mp4]"
-    "/b"
-)
+# chokes on them. The order matters more than the codecs: a file that already carries both streams in one mp4 needs no
+# ffmpeg pass at all, and every re-encode risks the 512MB free instance (see to_h264_sync). So: progressive mp4 that
+# fits the 50MB bot limit, then a sized DASH pair that fits, then progressive files whose size the site does not
+# report (Facebook's sd/hd answer "unknown" for codecs and filesize, and those are the 18MB h264 reels), then any
+# sized mp4 pair, and only then whatever the site offers.
+FORMAT_SELECTOR = "/".join((
+    "b[ext=mp4][vcodec^=avc1][acodec^=mp4a][filesize<45M]",
+    "b[ext=mp4][acodec!=none][vcodec!=none][filesize<45M]",
+    "bv*[vcodec^=avc1][filesize<45M]+ba*[acodec^=mp4a]",
+    "b[ext=mp4][vcodec^=avc1][acodec^=mp4a]",
+    "b[ext=mp4][acodec!=none][vcodec!=none]",
+    "bv*[ext=mp4][filesize<45M]+ba[ext=m4a]",
+    "b",
+))
+
+# A re-encode is the one step the free 512MB instance cannot survive for long videos: x264 on ten minutes of video
+# goes over the limit and Render kills the service mid-request. Refuse it up front with a code the bot can explain.
+REENCODE_MAX_SECONDS = 600
 PLAYABLE_VIDEO = {"h264"}
 PLAYABLE_AUDIO = {"aac"}
 
@@ -194,19 +207,18 @@ def _ensure_playable(path: str, info: Optional[dict], settings) -> str:
     audio_ok = (not probed.get("has_audio")) or probed.get("audio_codec") in PLAYABLE_AUDIO
     too_big = os.path.getsize(path) > settings.max_bytes
     if video_ok and audio_ok and not too_big:
+        log.info("ytdlp: no re-encode needed (%s/%s, %.1f MB)",
+                 probed.get("video_codec"), probed.get("audio_codec"), os.path.getsize(path) / 1e6)
         return path
     duration = probed.get("duration") or (info or {}).get("duration")
+    if duration and duration > REENCODE_MAX_SECONDS:
+        raise JobError("E_TOO_LARGE_FOR_FREE_PLAN",
+                       "الفيديو أطول من 10 دقائق ومحتاج ترميز، والخطة المجانية مش هتستحمل الترميز ده")
+    log.info("ytdlp: re-encoding %s -> h264/aac (%s/%s, %.1f MB, %ss)",
+             os.path.basename(path), probed.get("video_codec"), probed.get("audio_codec"),
+             os.path.getsize(path) / 1e6, duration)
     dst = os.path.join(os.path.dirname(path), os.path.splitext(os.path.basename(path))[0] + "-h264.mp4")
     media.to_h264_sync(settings.ffmpeg_path, path, dst, settings.ffmpeg_timeout, duration=duration, max_bytes=settings.max_bytes)
-    if os.path.getsize(dst) > settings.max_bytes and duration:
-        # one more pass at a lower bitrate before giving up
-        tighter = os.path.join(os.path.dirname(path), "smaller.mp4")
-        media.to_h264_sync(settings.ffmpeg_path, path, tighter, settings.ffmpeg_timeout,
-                           duration=duration, max_bytes=int(settings.max_bytes * 0.75))
-        if os.path.getsize(tighter) < os.path.getsize(dst):
-            os.replace(tighter, dst)
-        else:
-            os.remove(tighter)
     try:
         os.remove(path)
     except OSError:

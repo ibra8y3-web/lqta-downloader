@@ -136,11 +136,29 @@ def test_the_downloaded_file_is_renamed_to_the_clean_title(tmp_path):
     assert os.path.exists(clean)
 
 
-def test_format_selector_prefers_h264_and_aac():
+def test_format_selector_wants_a_ready_made_h264_aac_file_first():
     chain = ytdlp.FORMAT_SELECTOR.split("/")
-    assert chain[0].startswith("bv*[vcodec^=avc1]+ba*[acodec^=mp4a]")
-    assert "[vcodec^=avc1][acodec^=mp4a]" in chain[1]
+    assert chain[0] == "b[ext=mp4][vcodec^=avc1][acodec^=mp4a][filesize<45M]"
+    assert chain[1] == "b[ext=mp4][acodec!=none][vcodec!=none][filesize<45M]"
+    assert chain[2].startswith("bv*[vcodec^=avc1][filesize<45M]+ba*[acodec^=mp4a]")
     assert chain[-1] == "b"
+    # the sized choices come before the unsized ones, so a site that reports sizes never lands on a surprise 300MB file
+    first_unsized = chain.index("b[ext=mp4][vcodec^=avc1][acodec^=mp4a]")
+    assert all("[filesize<45M]" in c for c in chain[:first_unsized])
+
+
+def test_a_long_video_that_needs_re_encoding_is_refused_instead_of_killing_the_instance(tmp_path, monkeypatch):
+    """x264 on a long video goes over the free instance's 512MB, so the answer is a clear error, not a dead service."""
+    from app import media
+    src = tmp_path / "long.mp4"
+    src.write_bytes(b"x" * 100)
+    monkeypatch.setattr(media, "probe_sync", lambda *a, **k: {"duration": 1800, "has_video": True, "has_audio": True,
+                                                             "video_codec": "av1", "audio_codec": "opus"})
+    monkeypatch.setattr(media, "to_h264_sync", lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not encode")))
+    with pytest.raises(JobError) as err:
+        ytdlp._ensure_playable(str(src), {}, Settings(max_bytes=10 * 1024 * 1024))
+    assert err.value.code == "E_TOO_LARGE_FOR_FREE_PLAN"
+    assert os.path.exists(src)
 
 
 def test_an_av1_opus_download_is_re_encoded_to_h264_aac(tmp_path, monkeypatch):

@@ -100,18 +100,15 @@ def to_h264_sync(ffmpeg: str, src: str, dst: str, timeout: int, duration: Option
                  max_bytes: Optional[int] = None) -> None:
     """Re-encode to h264 + aac, which every Android phone and Telegram preview can play.
 
-    When a size budget is given, the video bitrate is derived from it so the result fits, instead of hoping CRF lands
-    under the limit.
+    Kept deliberately cheap. The free Render instance has 512MB and a normal x264 pass on a 1080p video takes it over
+    the limit, which kills the service mid-request (measured 5 Dec 2026: three OOM restarts). ultrafast, one thread
+    and a 720px ceiling keep the encoder's footprint to roughly a third, and a file that needs this is one the site
+    would not give us in h264 in the first place, so speed beats quality here.
     """
-    args = [ffmpeg, "-y", "-v", "error", "-i", src, "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart"]
-    if duration and max_bytes and duration > 0:
-        total_kbps = (max_bytes * 8) / duration / 1000 * 0.92     # leave headroom for the container
-        video_kbps = max(300, min(5000, int(total_kbps - 128)))
-        args += ["-b:v", f"{video_kbps}k", "-maxrate", f"{int(video_kbps * 1.2)}k", "-bufsize", f"{int(video_kbps * 2)}k"]
-    else:
-        args += ["-crf", "23"]
-    args.append(dst)
+    args = [ffmpeg, "-y", "-v", "error", "-i", src,
+            "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1",
+            "-vf", "scale='min(720,ih)':-2", "-pix_fmt", "yuv420p",
+            "-crf", "30", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", dst]
     try:
         out = subprocess.run(args, capture_output=True, timeout=timeout)
     except FileNotFoundError:

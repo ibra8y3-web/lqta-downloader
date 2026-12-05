@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import subprocess
 from typing import Optional
 
 from .errors import JobError
@@ -60,20 +61,65 @@ async def _run(args: list, timeout: int):
     return proc.returncode, out, err
 
 
-async def probe(ffprobe: str, path: str, timeout: int = 60) -> dict:
-    """Returns {duration,width,height,has_video,has_audio}. Empty dict if the file is not media."""
-    rc, out, _ = await _run([ffprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path], timeout)
-    if rc != 0:
-        return {}
-    try:
-        data = json.loads(out)
-    except ValueError:
-        return {}
+def _parse_probe(data: dict) -> dict:
     v = next((s for s in data.get("streams", []) if s.get("codec_type") == "video"), None)
     a = next((s for s in data.get("streams", []) if s.get("codec_type") == "audio"), None)
     dur = data.get("format", {}).get("duration")
     return {"duration": float(dur) if dur else None, "width": v.get("width") if v else None, "height": v.get("height") if v else None,
-            "has_video": v is not None, "has_audio": a is not None}
+            "has_video": v is not None, "has_audio": a is not None,
+            "video_codec": (v or {}).get("codec_name"), "audio_codec": (a or {}).get("codec_name")}
+
+
+async def probe(ffprobe: str, path: str, timeout: int = 60) -> dict:
+    """Returns {duration,width,height,has_video,has_audio,video_codec,audio_codec}. Empty dict if not media."""
+    rc, out, _ = await _run([ffprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path], timeout)
+    if rc != 0:
+        return {}
+    try:
+        return _parse_probe(json.loads(out))
+    except ValueError:
+        return {}
+
+
+def probe_sync(ffprobe: str, path: str, timeout: int = 60) -> dict:
+    """Same answer, blocking: the yt-dlp path already runs in a worker thread."""
+    try:
+        out = subprocess.run([ffprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path],
+                             capture_output=True, timeout=timeout)
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return {}
+    if out.returncode != 0:
+        return {}
+    try:
+        return _parse_probe(json.loads(out.stdout))
+    except ValueError:
+        return {}
+
+
+def to_h264_sync(ffmpeg: str, src: str, dst: str, timeout: int, duration: Optional[float] = None,
+                 max_bytes: Optional[int] = None) -> None:
+    """Re-encode to h264 + aac, which every Android phone and Telegram preview can play.
+
+    When a size budget is given, the video bitrate is derived from it so the result fits, instead of hoping CRF lands
+    under the limit.
+    """
+    args = [ffmpeg, "-y", "-v", "error", "-i", src, "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart"]
+    if duration and max_bytes and duration > 0:
+        total_kbps = (max_bytes * 8) / duration / 1000 * 0.92     # leave headroom for the container
+        video_kbps = max(300, min(5000, int(total_kbps - 128)))
+        args += ["-b:v", f"{video_kbps}k", "-maxrate", f"{int(video_kbps * 1.2)}k", "-bufsize", f"{int(video_kbps * 2)}k"]
+    else:
+        args += ["-crf", "23"]
+    args.append(dst)
+    try:
+        out = subprocess.run(args, capture_output=True, timeout=timeout)
+    except FileNotFoundError:
+        raise JobError("E_PROCESSING_FAILED", "ffmpeg is not installed")
+    except subprocess.TimeoutExpired:
+        raise JobError("E_PROCESSING_FAILED", "ffmpeg timed out")
+    if out.returncode != 0 or not os.path.exists(dst):
+        raise JobError("E_PROCESSING_FAILED", out.stderr.decode(errors="replace")[-300:])
 
 
 async def extract_audio(ffmpeg: str, src: str, dst: str, timeout: int):

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 from typing import Optional
 
 from .errors import JobError
@@ -30,9 +31,13 @@ def _ydl(settings, outdir: Optional[str] = None):
         "nocheckcertificate": False,
         "socket_timeout": 30,
         "retries": 3,
-        "ffmpeg_location": settings.ffmpeg_path,
         "cachedir": False,
     }
+    # yt-dlp wants a directory or a real file here, not a bare command name like "ffmpeg": give it the folder
+    # ffmpeg really lives in, and leave the option out when it is not found (yt-dlp then searches PATH itself).
+    ffmpeg_bin = shutil.which(settings.ffmpeg_path)
+    if ffmpeg_bin:
+        opts["ffmpeg_location"] = os.path.dirname(os.path.realpath(ffmpeg_bin))
     if outdir:
         opts.update({
             "outtmpl": os.path.join(outdir, "%(title).80s-%(id)s.%(ext)s"),

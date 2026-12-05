@@ -19,6 +19,7 @@ class Settings:
     ffmpeg_path: str = "ffmpeg"
     ffprobe_path: str = "ffprobe"
     ffmpeg_timeout: int = 600
+    ytdlp_cookies_file: str = ""   # optional: a cookies.txt exported from a signed-in account
     allow_private_networks: bool = False  # tests only
     allow_insecure_callbacks: bool = False  # tests only (http callback URL)
     result_cache_seconds: int = 3600
@@ -40,6 +41,7 @@ class Settings:
             ffmpeg_path=e.get("FFMPEG_PATH", "ffmpeg"),
             ffprobe_path=e.get("FFPROBE_PATH", "ffprobe"),
             ffmpeg_timeout=int(e.get("FFMPEG_TIMEOUT", "600")),
+            ytdlp_cookies_file=e.get("YTDLP_COOKIES_FILE", ""),
             allow_private_networks=e.get("ALLOW_PRIVATE_NETWORKS", "").lower() in {"1", "true"},
             port=int(e.get("PORT", "8080")),
         )

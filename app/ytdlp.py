@@ -24,7 +24,8 @@ MAX_FORMATS = 12
 # ffmpeg pass at all, and every re-encode risks the 512MB free instance (see to_h264_sync). So: progressive mp4 that
 # fits the 50MB bot limit, then a sized DASH pair that fits, then progressive files whose size the site does not
 # report (Facebook's sd/hd answer "unknown" for codecs and filesize, and those are the 18MB h264 reels), then any
-# sized mp4 pair, and only then whatever the site offers.
+# sized mp4 pair, and only then whatever the site offers. The preview uses this same selector, so the size it shows is
+# the size that arrives.
 FORMAT_SELECTOR = "/".join((
     "b[ext=mp4][vcodec^=avc1][acodec^=mp4a][filesize<45M]",
     "b[ext=mp4][acodec!=none][vcodec!=none][filesize<45M]",
@@ -55,6 +56,12 @@ def _options(settings, outdir: Optional[str] = None) -> dict:
     }
     # yt-dlp wants a DIRECTORY here, not a command name: "ffmpeg" is treated as a path that does not exist and the
     # merge step then fails with "ffmpeg is not installed" even though it is on PATH. Resolve it first.
+    cookies = getattr(settings, "ytdlp_cookies_file", "") or ""
+    if cookies and os.path.isfile(cookies):
+        # YouTube asks a datacenter IP to "confirm you are not a bot"; a cookies file from a signed-in account is the
+        # only thing that answers it. It is optional: without it the engine reports the real reason instead of failing
+        # silently.
+        opts["cookiefile"] = cookies
     ffmpeg = shutil.which(settings.ffmpeg_path) or (settings.ffmpeg_path if os.path.isfile(settings.ffmpeg_path) else None)
     if ffmpeg:
         opts["ffmpeg_location"] = os.path.dirname(os.path.abspath(ffmpeg))
@@ -68,7 +75,13 @@ def _options(settings, outdir: Optional[str] = None) -> dict:
     return opts
 
 
-def _ydl(settings, outdir: Optional[str] = None, selector: Optional[str] = None, progress=None):
+# YouTube answers a datacenter IP with "Sign in to confirm you're not a bot". Different player clients are blocked at
+# different rates, so the engine asks each in turn and takes the first answer (measured 5 Dec 2026: all of them were
+# blocked from a datacenter IP without cookies, but the order costs nothing and is the difference when one is open).
+PLAYER_CLIENTS = ("", "tv_embedded", "android_vr", "ios", "mweb")
+
+
+def _ydl(settings, outdir: Optional[str] = None, selector: Optional[str] = None, progress=None, player_client: str = ""):
     try:
         import yt_dlp
     except ImportError as e:  # pragma: no cover - depends on the image
@@ -76,6 +89,8 @@ def _ydl(settings, outdir: Optional[str] = None, selector: Optional[str] = None,
     opts = _options(settings, outdir)
     if selector:
         opts["format"] = selector
+    if player_client:
+        opts["extractor_args"] = {"youtube": {"player_client": [player_client]}}
     if progress:
         opts["progress_hooks"] = [lambda d: progress(
             int(d.get("downloaded_bytes") or 0),
@@ -150,12 +165,23 @@ def engine_status() -> dict:
 
 
 def probe(url: str, settings) -> dict:
-    """Everything the Worker needs to show a preview: one direct URL, its size, and the formats on offer."""
-    with _ydl(settings) as ydl:
-        try:
-            info = ydl.extract_info(url, download=False)
-        except Exception as e:  # yt-dlp raises its own DownloadError
-            raise JobError("E_NOT_DOWNLOADABLE", f"yt-dlp: {str(e)[:200]}") from e
+    """Everything the Worker needs to show a preview: one direct URL, its size, and the formats on offer.
+
+    The format is chosen with the same selector the download uses, so the size on the preview is the size that will
+    actually arrive (a merged avc1 + mp4a file), not the biggest track the page happens to advertise.
+    """
+    info = None
+    last: Optional[Exception] = None
+    for client in PLAYER_CLIENTS:
+        with _ydl(settings, selector=FORMAT_SELECTOR, player_client=client) as ydl:
+            try:
+                info = ydl.extract_info(url, download=False)
+                break
+            except Exception as e:  # yt-dlp raises its own DownloadError
+                last = e
+                continue
+    if info is None:
+        raise JobError("E_ENGINE_FAILED", f"yt-dlp: {str(last)[:200]}") from last
     if not info:
         raise JobError("E_NOT_DOWNLOADABLE", "yt-dlp returned nothing")
     if info.get("_type") == "playlist":
@@ -163,8 +189,16 @@ def probe(url: str, settings) -> dict:
         if not entries:
             raise JobError("E_NOT_DOWNLOADABLE", "empty playlist")
         info = entries[0]
-    best = _pick(info, settings.max_bytes)
-    ext = str(best.get("ext") or info.get("ext") or "mp4").lower()
+    selected = [f for f in (info.get("requested_formats") or []) if f.get("url")]
+    if selected:  # the selector already decided: video track + audio track, merged to mp4
+        best = dict(selected[0])
+        total = sum(_size(f) or 0 for f in selected)
+        if total:
+            best["filesize"] = total
+        ext = "mp4"
+    else:
+        best = _pick(info, settings.max_bytes)
+        ext = str(best.get("ext") or info.get("ext") or "mp4").lower()
     formats = []
     for f in (info.get("formats") or [])[:MAX_FORMATS]:
         if not f.get("url"):
@@ -257,9 +291,9 @@ def download(url: str, settings, outdir: str, progress=None) -> str:
             last = e
             if "Requested format is not available" in str(e):
                 continue   # the h264 chain matched nothing: take whatever the site offers, then re-encode below
-            raise JobError("E_NOT_DOWNLOADABLE", f"yt-dlp: {str(e)[:200]}") from e
+            raise JobError("E_ENGINE_FAILED", f"yt-dlp: {str(e)[:200]}") from e
     if last is not None:
-        raise JobError("E_NOT_DOWNLOADABLE", f"yt-dlp: {str(last)[:200]}") from last
+        raise JobError("E_ENGINE_FAILED", f"yt-dlp: {str(last)[:200]}") from last
     path = _locate(info, outdir)
     if not path:
         raise JobError("E_NOT_DOWNLOADABLE", "yt-dlp produced no file")

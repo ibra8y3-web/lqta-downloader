@@ -136,7 +136,7 @@ def test_the_downloaded_file_is_renamed_to_the_clean_title(tmp_path):
     assert os.path.exists(clean)
 
 
-def test_format_selector_wants_a_ready_made_h264_aac_file_first():
+def test_format_selector_prefers_h264_and_aac():
     chain = ytdlp.FORMAT_SELECTOR.split("/")
     assert chain[0] == "b[ext=mp4][vcodec^=avc1][acodec^=mp4a][filesize<45M]"
     assert chain[1] == "b[ext=mp4][acodec!=none][vcodec!=none][filesize<45M]"
@@ -195,3 +195,14 @@ def test_an_h264_aac_file_is_left_alone(tmp_path, monkeypatch):
 def test_a_title_of_only_counters_falls_back_to_the_id():
     name = ytdlp._title({"title": "4.9M views · 86K reactions", "id": "1469374125285365"}, "mp4")
     assert name == "1469374125285365.mp4"
+
+
+def test_a_cookies_file_is_used_when_it_exists(tmp_path):
+    cookies = tmp_path / "cookies.txt"
+    cookies.write_text("# Netscape HTTP Cookie File\n")
+    assert ytdlp._options(Settings(ytdlp_cookies_file=str(cookies)))["cookiefile"] == str(cookies)
+
+
+def test_no_cookies_file_means_no_cookiefile_option():
+    assert "cookiefile" not in ytdlp._options(Settings(ytdlp_cookies_file="/nope/cookies.txt"))
+    assert "cookiefile" not in ytdlp._options(Settings())

@@ -110,8 +110,19 @@ class Processor:
         try:
             async with self.sem:
                 src = os.path.join(tmp, "source")
-                final_url, ctype, size, sha = await download(self.session, job["url"], src, max_bytes=job["max_bytes"],
-                                                             allow_private=self.s.allow_private_networks, progress=on_progress)
+                if job.get("engine"):
+                    # yt-dlp owns these hosts: a plain HTTP fetch of the media URL only works from the machine that
+                    # asked for it, so the engine downloads here and the Worker never touches the URL itself.
+                    loop = asyncio.get_running_loop()
+
+                    def hook(got, total, speed):
+                        asyncio.run_coroutine_threadsafe(on_progress(got, total, speed), loop)
+
+                    src = await asyncio.to_thread(ytdlp.download, job["url"], self.s, tmp, hook)
+                    final_url, ctype, sha = job["url"], None, None
+                else:
+                    final_url, ctype, size, sha = await download(self.session, job["url"], src, max_bytes=job["max_bytes"],
+                                                                 allow_private=self.s.allow_private_networks, progress=on_progress)
                 filename = safe_name(job.get("filename") or os.path.basename(final_url.split("?")[0]) or "file")
                 media.check_content(src, filename)
                 await report("processing")
@@ -183,7 +194,7 @@ class Processor:
         max_bytes = int(d.get("max_bytes") or self.s.max_bytes)
         return {"job_id": str(d["job_id"]), "url": str(d.get("url", "")), "chat_id": chat_id, "operation": d.get("operation", "none"),
                 "filename": str(d.get("filename") or ""), "category": d.get("category"), "caption": str(d.get("caption") or ""),
-                "callback_url": url, "max_bytes": min(max_bytes, self.s.max_bytes)}
+                "callback_url": url, "max_bytes": min(max_bytes, self.s.max_bytes), "engine": d.get("engine") is True}
 
     async def post_job(self, request: web.Request) -> web.Response:
         if not self.authorised(request):

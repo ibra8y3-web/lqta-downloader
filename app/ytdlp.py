@@ -16,6 +16,18 @@ from .errors import JobError
 # Formats a Telegram bot can actually deliver: one file, no separate audio track, no live stream.
 MAX_FORMATS = 12
 
+# h264 (avc1) + aac (mp4a) first: AV1 and Opus play on new phones only, and an old Android or the Telegram player
+# chokes on them. Fall back step by step, then re-encode with ffmpeg if nothing h264 exists at all.
+FORMAT_SELECTOR = (
+    "bv*[vcodec^=avc1]+ba*[acodec^=mp4a]"
+    "/b[vcodec^=avc1][acodec^=mp4a]"
+    "/bv*[ext=mp4]+ba[ext=m4a]"
+    "/b[ext=mp4]"
+    "/b"
+)
+PLAYABLE_VIDEO = {"h264"}
+PLAYABLE_AUDIO = {"aac"}
+
 
 def _options(settings, outdir: Optional[str] = None) -> dict:
     """yt-dlp options. Kept free of imports so it can be tested without yt-dlp installed."""
@@ -36,20 +48,28 @@ def _options(settings, outdir: Optional[str] = None) -> dict:
     if outdir:
         opts.update({
             "outtmpl": os.path.join(outdir, "%(title).80s-%(id)s.%(ext)s"),
-            # best video + best audio merged by ffmpeg, and never above what a bot can upload
-            "format": f"bv*[filesize<{settings.max_bytes}]+ba/b[filesize<{settings.max_bytes}]/b",
+            "format": FORMAT_SELECTOR,
             "merge_output_format": "mp4",
             "postprocessors": [{"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"}],
         })
     return opts
 
 
-def _ydl(settings, outdir: Optional[str] = None):
+def _ydl(settings, outdir: Optional[str] = None, selector: Optional[str] = None, progress=None):
     try:
         import yt_dlp
     except ImportError as e:  # pragma: no cover - depends on the image
         raise JobError("E_PROCESSING_FAILED", "yt-dlp is not installed in this image") from e
-    return yt_dlp.YoutubeDL(_options(settings, outdir))
+    opts = _options(settings, outdir)
+    if selector:
+        opts["format"] = selector
+    if progress:
+        opts["progress_hooks"] = [lambda d: progress(
+            int(d.get("downloaded_bytes") or 0),
+            d.get("total_bytes") or d.get("total_bytes_estimate"),
+            float(d.get("speed") or 0.0),
+        )]
+    return yt_dlp.YoutubeDL(opts)
 
 
 def _size(f: dict) -> Optional[int]:
@@ -64,8 +84,9 @@ def _pick(info: dict, max_bytes: int) -> dict:
     """The single best downloadable URL: a progressive mp4 first, otherwise the best video track."""
     formats = [f for f in (info.get("formats") or []) if f.get("url") and f.get("protocol") not in {"m3u8_native", "m3u8"}]
     progressive = [f for f in formats if f.get("ext") == "mp4" and f.get("acodec") not in (None, "none") and f.get("vcodec") not in (None, "none")]
-    under = [f for f in progressive if (_size(f) or 0) <= max_bytes]
-    best = max(under or progressive, key=lambda f: (f.get("height") or 0, _size(f) or 0), default=None)
+    avc = [f for f in progressive if str(f.get("vcodec") or "").startswith("avc1") and str(f.get("acodec") or "").startswith("mp4a")]
+    under = [f for f in (avc or progressive) if (_size(f) or 0) <= max_bytes]
+    best = max(under or avc or progressive, key=lambda f: (f.get("height") or 0, _size(f) or 0), default=None)
     if best is None:
         video = [f for f in formats if f.get("vcodec") not in (None, "none")]
         best = max(video, key=lambda f: (f.get("height") or 0, _size(f) or 0), default=None)
@@ -81,8 +102,9 @@ _COUNTER = re.compile(
     r"\d+(?:[.,]\d+)?\s*[KMB]?\s*(?:views?|reactions?|likes?|comments?|shares?|plays?|watch(?:es|ed)?|مشاهدات?|مشاهدة|تفاعلات?|تفاعل|إعجابات?|تعليقات?)",
     re.I,
 )
-_SITE_SUFFIX = re.compile(r"\s*[|•·\-–—]\s*(?:facebook|instagram|tiktok|youtube|twitter|x|reels?)\s*$", re.I)
-_HASHTAGS = re.compile(r"(?:^|\s)#[\w\u0600-\u06ff]+", re.U)
+_SEP = r"[|•·｜│]"   # ｜ is the fullwidth bar Facebook puts between the counters and the caption
+_SITE_SUFFIX = re.compile(r"\s*" + _SEP + r"?\s*[\-–—]?\s*(?:facebook|instagram|tiktok|youtube|twitter|x|reels?)\s*$", re.I)
+_HASHTAGS = re.compile(r"#(?=[\w\u0600-\u06ff])", re.U)   # keep the word, drop the hash
 
 
 def clean_title(raw: str) -> str:
@@ -91,9 +113,9 @@ def clean_title(raw: str) -> str:
     s = _COUNTER.sub(" ", s)
     s = _HASHTAGS.sub("", s)
     s = _SITE_SUFFIX.sub("", s)
-    s = re.sub(r"(?:\s*[·|•]\s*){2,}", " · ", s)   # separators left behind by the removed parts
-    s = re.sub(r"[·|•]+", " ", s)
-    s = re.sub(r"\s{2,}", " ", s).strip(" -–—_.·|•\t")
+    s = re.sub(r"(?:\s*" + _SEP + r"\s*){2,}", " · ", s)   # separators left behind by the removed parts
+    s = re.sub(_SEP + r"+", " ", s)
+    s = re.sub(r"\s{2,}", " ", s).strip(" -–—_.·|•｜│\t")
     return s[:100]
 
 
@@ -150,24 +172,88 @@ def probe(url: str, settings) -> dict:
     }
 
 
-def download(url: str, settings, outdir: str) -> str:
-    """Download (merging with ffmpeg when needed) and return the path of the finished file."""
-    os.makedirs(outdir, exist_ok=True)
-    with _ydl(settings, outdir) as ydl:
-        try:
-            info = ydl.extract_info(url, download=True)
-        except Exception as e:
-            raise JobError("E_NOT_DOWNLOADABLE", f"yt-dlp: {str(e)[:200]}") from e
+def _locate(info: Optional[dict], outdir: str) -> Optional[str]:
     path = None
-    if info:
-        path = info.get("requested_downloads", [{}])[0].get("filepath") if info.get("requested_downloads") else None
+    if info and info.get("requested_downloads"):
+        path = info["requested_downloads"][0].get("filepath")
     if not path or not os.path.exists(path):
-        files = [os.path.join(outdir, f) for f in os.listdir(outdir)]
+        files = [os.path.join(outdir, f) for f in os.listdir(outdir) if os.path.isfile(os.path.join(outdir, f))]
         files = [f for f in files if os.path.getsize(f) > 0]
         path = max(files, key=os.path.getsize, default=None)
+    return path
+
+
+def _ensure_playable(path: str, info: Optional[dict], settings) -> str:
+    """Guarantee h264 + aac: an AV1/Opus mp4 plays on new phones only, and the user's phone is not new."""
+    from . import media
+
+    probed = media.probe_sync(settings.ffprobe_path, path)
+    if not probed or not probed.get("has_video"):
+        return path
+    video_ok = probed.get("video_codec") in PLAYABLE_VIDEO
+    audio_ok = (not probed.get("has_audio")) or probed.get("audio_codec") in PLAYABLE_AUDIO
+    too_big = os.path.getsize(path) > settings.max_bytes
+    if video_ok and audio_ok and not too_big:
+        return path
+    duration = probed.get("duration") or (info or {}).get("duration")
+    dst = os.path.join(os.path.dirname(path), os.path.splitext(os.path.basename(path))[0] + "-h264.mp4")
+    media.to_h264_sync(settings.ffmpeg_path, path, dst, settings.ffmpeg_timeout, duration=duration, max_bytes=settings.max_bytes)
+    if os.path.getsize(dst) > settings.max_bytes and duration:
+        # one more pass at a lower bitrate before giving up
+        tighter = os.path.join(os.path.dirname(path), "smaller.mp4")
+        media.to_h264_sync(settings.ffmpeg_path, path, tighter, settings.ffmpeg_timeout,
+                           duration=duration, max_bytes=int(settings.max_bytes * 0.75))
+        if os.path.getsize(tighter) < os.path.getsize(dst):
+            os.replace(tighter, dst)
+        else:
+            os.remove(tighter)
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+    return dst
+
+
+def _clean_path(path: str, info: Optional[dict], ext: str) -> str:
+    """Rename to the cleaned title: yt-dlp's own outtmpl keeps the raw page title with its view counters."""
+    title = clean_title(str((info or {}).get("title") or "")) or str((info or {}).get("id") or "video")
+    name = re.sub(r'[\\/:*?"<>|｜│]', "_", title).strip(" -–—_.·") or "video"
+    if name.lower().endswith("." + ext):
+        name = name[: -(len(ext) + 1)]
+    target = os.path.join(os.path.dirname(path), f"{name[:100]}.{ext}")
+    if target == path:
+        return path
+    try:
+        os.replace(path, target)
+        return target
+    except OSError:
+        return path
+
+
+def download(url: str, settings, outdir: str, progress=None) -> str:
+    """Download (merging with ffmpeg when needed), guarantee h264+aac, and return the finished file's path."""
+    os.makedirs(outdir, exist_ok=True)
+    info = None
+    last: Optional[Exception] = None
+    for selector in (FORMAT_SELECTOR, "b"):
+        try:
+            with _ydl(settings, outdir, selector, progress) as ydl:
+                info = ydl.extract_info(url, download=True)
+            last = None
+            break
+        except Exception as e:
+            last = e
+            if "Requested format is not available" in str(e):
+                continue   # the h264 chain matched nothing: take whatever the site offers, then re-encode below
+            raise JobError("E_NOT_DOWNLOADABLE", f"yt-dlp: {str(e)[:200]}") from e
+    if last is not None:
+        raise JobError("E_NOT_DOWNLOADABLE", f"yt-dlp: {str(last)[:200]}") from last
+    path = _locate(info, outdir)
     if not path:
         raise JobError("E_NOT_DOWNLOADABLE", "yt-dlp produced no file")
+    path = _ensure_playable(path, info, settings)
+    ext = os.path.splitext(path)[1].lstrip(".").lower() or "mp4"
+    path = _clean_path(path, info, ext)
     if os.path.getsize(path) > settings.max_bytes:
-        os.remove(path)
         raise JobError("E_TOO_LARGE", "file is over the bot limit")
     return path

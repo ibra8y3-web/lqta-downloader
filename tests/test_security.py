@@ -24,3 +24,4 @@ def test_ip_blocked_cases():
 async def test_resolver_blocks_private_resolution():
     with pytest.raises(JobError):
         await SafeResolver(False).resolve("localhost", 80)
+

@@ -206,3 +206,27 @@ def test_a_cookies_file_is_used_when_it_exists(tmp_path):
 def test_no_cookies_file_means_no_cookiefile_option():
     assert "cookiefile" not in ytdlp._options(Settings(ytdlp_cookies_file="/nope/cookies.txt"))
     assert "cookiefile" not in ytdlp._options(Settings())
+
+
+
+async def test_health_says_whether_a_cookies_file_is_in_place(tmp_path):
+    """/health has to answer "did the cookies load?" from outside, without anyone reading the log."""
+    from aiohttp.test_utils import TestClient, TestServer
+
+    async def cookies_flag(settings):
+        srv = TestServer(make_app(settings))
+        await srv.start_server()
+        client = TestClient(srv)
+        await client.start_server()
+        try:
+            async with client.get("/health") as r:
+                return (await r.json())["engine"]["cookies"]
+        finally:
+            await client.close()
+
+    base = dict(processor_key=KEY, bot_token=TOKEN, temp_dir=str(tmp_path))
+    assert await cookies_flag(Settings(**base)) is False                                                 # nothing configured
+    assert await cookies_flag(Settings(**base, ytdlp_cookies_file=str(tmp_path / "gone.txt"))) is False  # path set, file missing
+    jar = tmp_path / "cookies.txt"
+    jar.write_text("# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tx\n")
+    assert await cookies_flag(Settings(**base, ytdlp_cookies_file=str(jar))) is True                     # in place

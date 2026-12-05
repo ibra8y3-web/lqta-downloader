@@ -296,6 +296,9 @@ class Processor:
 
     async def health(self, request: web.Request) -> web.Response:
         engine = ytdlp.engine_status()
+        # is a cookies file actually in place? /health answers that from outside, without reading the log.
+        path = self.s.ytdlp_cookies_file
+        engine["cookies"] = bool(path and os.path.isfile(path))
         return web.json_response({"ok": True, "running": len(self.running), "engine": engine})
 
     def sweep_temp(self):
@@ -351,3 +354,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

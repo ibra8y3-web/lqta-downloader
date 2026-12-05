@@ -137,3 +137,4 @@ async def thumbnail(ffmpeg: str, src: str, dst: str, timeout: int = 60) -> bool:
     if rc != 0 or not os.path.exists(dst):  # clip shorter than 1s
         rc, _, _ = await _run([ffmpeg, "-y", "-v", "error", "-i", src, "-frames:v", "1", "-vf", "scale=320:-2", dst], timeout)
     return rc == 0 and os.path.exists(dst)
+

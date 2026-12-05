@@ -303,3 +303,4 @@ def download(url: str, settings, outdir: str, progress=None) -> str:
     if os.path.getsize(path) > settings.max_bytes:
         raise JobError("E_TOO_LARGE", "file is over the bot limit")
     return path
+

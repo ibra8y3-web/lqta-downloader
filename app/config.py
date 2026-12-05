@@ -45,3 +45,4 @@ class Settings:
             allow_private_networks=e.get("ALLOW_PRIVATE_NETWORKS", "").lower() in {"1", "true"},
             port=int(e.get("PORT", "8080")),
         )
+

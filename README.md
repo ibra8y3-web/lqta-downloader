@@ -11,10 +11,13 @@ ordinary link.
 
 | Method | Path | What it does |
 |---|---|---|
-| `GET` | `/health` | `{"ok":true,"running":N,"engine":{"ok":true,"version":"..."}}` |
+| `GET` | `/health` | `{"ok":true,"running":N,"engine":{"ok":true,"version":"...","cookies":false}}` |
 | `POST` | `/v1/jobs` | a full job: the processor downloads, converts and uploads to Telegram itself, signing progress/done/failed callbacks to the Worker |
 | `POST` | `/ytdlp/info` | preview data for a platform link: one direct URL, size, title, and the formats on offer |
 | `GET` | `/ytdlp/download?url=...` | downloads + merges with ffmpeg, then streams the finished file back with a real `Content-Length` |
+
+`engine.cookies` is `true` only when `YTDLP_COOKIES_FILE` is set and the file is really there, so a deploy can
+check from outside that the cookies loaded instead of reading the log.
 
 Every endpoint except `/health` needs `Authorization: Bearer $PROCESSOR_KEY`.
 URLs are SSRF-checked (private networks, localhost, metadata IPs are refused).
@@ -79,3 +82,4 @@ pip install -r requirements.txt -r requirements-dev.txt
 PROCESSOR_KEY=k BOT_TOKEN=123456:TEST python -m app.server
 pytest -q          # 42 tests
 ```
+

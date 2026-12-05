@@ -11,3 +11,4 @@ ENV PORT=8080 TEMP_DIR=/tmp/lqta-processor PYTHONUNBUFFERED=1
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/health')"
 CMD ["python", "-m", "app.server"]
+

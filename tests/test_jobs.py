@@ -145,3 +145,4 @@ async def test_health(env):
     async with aiohttp.ClientSession() as s:
         async with s.get(env.url("/health")) as r:
             assert r.status == 200
+

@@ -81,3 +81,44 @@ async def test_health_reports_the_engine(client):
     body = await r.json()
     assert body["ok"] is True
     assert "engine" in body
+
+
+# ---------------------------------------------------------------- the two bugs that cost a real download
+
+def test_ffmpeg_location_is_a_directory_not_a_command_name(monkeypatch):
+    """yt-dlp treats a bare "ffmpeg" as a path that does not exist, so the merge step says ffmpeg is not installed."""
+    monkeypatch.setattr(ytdlp.shutil, "which", lambda name: "/usr/bin/ffmpeg")
+    opts = ytdlp._options(Settings())
+    assert opts["ffmpeg_location"] == "/usr/bin"
+    assert opts["ffmpeg_location"] != "ffmpeg"
+
+
+def test_ffmpeg_location_is_left_out_when_ffmpeg_is_missing(monkeypatch):
+    monkeypatch.setattr(ytdlp.shutil, "which", lambda name: None)
+    opts = ytdlp._options(Settings(ffmpeg_path="ffmpeg"))
+    assert "ffmpeg_location" not in opts
+
+
+def test_ffmpeg_location_accepts_an_absolute_path(monkeypatch, tmp_path):
+    binary = tmp_path / "ffmpeg"
+    binary.write_bytes(b"")
+    monkeypatch.setattr(ytdlp.shutil, "which", lambda name: None)
+    opts = ytdlp._options(Settings(ffmpeg_path=str(binary)))
+    assert opts["ffmpeg_location"] == str(tmp_path)
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("Video · 4.9M views · 86K reactions", "Video"),
+    ("4.9M views · 86K reactions", ""),
+    ("مقطع مضحك | Facebook", "مقطع مضحك"),
+    ("Rick Astley - Never Gonna Give You Up (Official Video) 1.2B views", "Rick Astley - Never Gonna Give You Up (Official Video)"),
+    ("Night drive #reels #cars", "Night drive"),
+    ("اسم الفيديو ١٢ ألف مشاهدة", "اسم الفيديو ١٢ ألف مشاهدة"),   # Arabic-Indic digits are left alone
+])
+def test_titles_are_cleaned_for_file_names(raw, expected):
+    assert ytdlp.clean_title(raw) == expected
+
+
+def test_a_title_of_only_counters_falls_back_to_the_id():
+    name = ytdlp._title({"title": "4.9M views · 86K reactions", "id": "1469374125285365"}, "mp4")
+    assert name == "1469374125285365.mp4"

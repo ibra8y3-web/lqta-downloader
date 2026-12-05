@@ -1,6 +1,7 @@
 """The yt-dlp engine endpoints: authorisation, the preview payload, the streamed file, and honest errors."""
 import asyncio
 import json
+import os
 
 import pytest
 from aiohttp import web
@@ -112,11 +113,65 @@ def test_ffmpeg_location_accepts_an_absolute_path(monkeypatch, tmp_path):
     ("4.9M views · 86K reactions", ""),
     ("مقطع مضحك | Facebook", "مقطع مضحك"),
     ("Rick Astley - Never Gonna Give You Up (Official Video) 1.2B views", "Rick Astley - Never Gonna Give You Up (Official Video)"),
-    ("Night drive #reels #cars", "Night drive"),
+    ("Night drive #reels #cars", "Night drive reels cars"),
     ("اسم الفيديو ١٢ ألف مشاهدة", "اسم الفيديو ١٢ ألف مشاهدة"),   # Arabic-Indic digits are left alone
 ])
 def test_titles_are_cleaned_for_file_names(raw, expected):
     assert ytdlp.clean_title(raw) == expected
+
+
+def test_the_real_facebook_title_becomes_a_usable_file_name():
+    """The exact title the deployed server produced: counters, a fullwidth bar, emoji and hashtags."""
+    raw = "4.9M views · 86K reactions ｜ يلهوي أنت هنا؟ 😂 خضة #محمد_سعد لما شاف #باسم_سمرة ｜"
+    assert ytdlp.clean_title(raw) == "يلهوي أنت هنا؟ 😂 خضة محمد_سعد لما شاف باسم_سمرة"
+    assert ytdlp._title({"title": raw, "id": "1469374125285365"}, "mp4") == "يلهوي أنت هنا؟ 😂 خضة محمد_سعد لما شاف باسم_سمرة.mp4"
+
+
+def test_the_downloaded_file_is_renamed_to_the_clean_title(tmp_path):
+    title = "4.9M views · 86K reactions ｜ يلهوي أنت هنا؟ 😂 خضة #محمد_سعد لما شاف #باسم_سمرة ｜"
+    messy = tmp_path / (title + "-1469374125285365.mp4")   # exactly what yt-dlp's outtmpl writes
+    messy.write_bytes(b"x")
+    clean = ytdlp._clean_path(str(messy), {"title": title, "id": "1469374125285365"}, "mp4")
+    assert os.path.basename(clean) == "يلهوي أنت هنا؟ 😂 خضة محمد_سعد لما شاف باسم_سمرة.mp4"
+    assert os.path.exists(clean)
+
+
+def test_format_selector_prefers_h264_and_aac():
+    chain = ytdlp.FORMAT_SELECTOR.split("/")
+    assert chain[0].startswith("bv*[vcodec^=avc1]+ba*[acodec^=mp4a]")
+    assert "[vcodec^=avc1][acodec^=mp4a]" in chain[1]
+    assert chain[-1] == "b"
+
+
+def test_an_av1_opus_download_is_re_encoded_to_h264_aac(tmp_path, monkeypatch):
+    from app import media
+    src = tmp_path / "clip.mp4"
+    src.write_bytes(b"x" * 100)
+    seen = {}
+
+    def fake_probe(ffprobe, path, timeout=60):
+        return {"duration": 48.7, "has_video": True, "has_audio": True, "video_codec": "av1", "audio_codec": "opus"}
+
+    def fake_transcode(ffmpeg, s, d, timeout, duration=None, max_bytes=None):
+        seen["duration"] = duration
+        seen["max_bytes"] = max_bytes
+        open(d, "wb").write(b"y" * 90)
+
+    monkeypatch.setattr(media, "probe_sync", fake_probe)
+    monkeypatch.setattr(media, "to_h264_sync", fake_transcode)
+    out = ytdlp._ensure_playable(str(src), {"duration": 48.7}, Settings(max_bytes=1000))
+    assert out.endswith("-h264.mp4")
+    assert os.path.exists(out) and not os.path.exists(src)
+    assert seen["max_bytes"] == 1000
+
+
+def test_an_h264_aac_file_is_left_alone(tmp_path, monkeypatch):
+    from app import media
+    src = tmp_path / "clip.mp4"
+    src.write_bytes(b"x" * 100)
+    monkeypatch.setattr(media, "probe_sync", lambda *a, **k: {"duration": 5, "has_video": True, "has_audio": True, "video_codec": "h264", "audio_codec": "aac"})
+    monkeypatch.setattr(media, "to_h264_sync", lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not transcode")))
+    assert ytdlp._ensure_playable(str(src), {}, Settings(max_bytes=1000)) == str(src)
 
 
 def test_a_title_of_only_counters_falls_back_to_the_id():

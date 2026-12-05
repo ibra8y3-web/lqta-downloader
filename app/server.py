@@ -42,18 +42,6 @@ def safe_name(name: str) -> str:
     return n[:120]
 
 
-_STATS_RE = re.compile(r"^\s*[\d.,]+\s*[KMBkmb]?\s+(views?|reactions?|likes?|plays?|shares?|comments?)\b", re.I)
-
-
-def download_name(name: str) -> str:
-    """Facebook titles start with '4.9M views · 86K reactions | ...': drop those leading stats segments."""
-    parts = re.split(r"[\uff5c|]", name or "")
-    while len(parts) > 1 and _STATS_RE.match(parts[0]):
-        parts.pop(0)
-    cleaned = " ".join(p.strip() for p in parts if p.strip())
-    return safe_name(cleaned or name)
-
-
 def sign(key: str, ts: str, body: bytes) -> str:
     return hmac.new(key.encode(), ts.encode() + b"." + body, hashlib.sha256).hexdigest()
 
@@ -277,7 +265,7 @@ class Processor:
                 log.warning("ytdlp download failed: %s", redact(str(e), [self.s.bot_token, self.s.processor_key]))
                 return web.json_response({"code": "E_PROCESSING_FAILED"}, status=502)
             size = os.path.getsize(path)
-            name = download_name(os.path.basename(path))
+            name = safe_name(os.path.basename(path))
             resp = web.StreamResponse(headers={
                 "Content-Type": "application/octet-stream",
                 "Content-Length": str(size),

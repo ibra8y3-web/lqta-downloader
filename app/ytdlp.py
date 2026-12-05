@@ -17,13 +17,8 @@ from .errors import JobError
 MAX_FORMATS = 12
 
 
-def _ydl(settings, outdir: Optional[str] = None):
-    try:
-        import yt_dlp  # noqa: F401
-    except ImportError as e:  # pragma: no cover - depends on the image
-        raise JobError("E_PROCESSING_FAILED", "yt-dlp is not installed in this image") from e
-    import yt_dlp
-
+def _options(settings, outdir: Optional[str] = None) -> dict:
+    """yt-dlp options. Kept free of imports so it can be tested without yt-dlp installed."""
     opts = {
         "quiet": True,
         "no_warnings": True,
@@ -33,11 +28,11 @@ def _ydl(settings, outdir: Optional[str] = None):
         "retries": 3,
         "cachedir": False,
     }
-    # yt-dlp wants a directory or a real file here, not a bare command name like "ffmpeg": give it the folder
-    # ffmpeg really lives in, and leave the option out when it is not found (yt-dlp then searches PATH itself).
-    ffmpeg_bin = shutil.which(settings.ffmpeg_path)
-    if ffmpeg_bin:
-        opts["ffmpeg_location"] = os.path.dirname(os.path.realpath(ffmpeg_bin))
+    # yt-dlp wants a DIRECTORY here, not a command name: "ffmpeg" is treated as a path that does not exist and the
+    # merge step then fails with "ffmpeg is not installed" even though it is on PATH. Resolve it first.
+    ffmpeg = shutil.which(settings.ffmpeg_path) or (settings.ffmpeg_path if os.path.isfile(settings.ffmpeg_path) else None)
+    if ffmpeg:
+        opts["ffmpeg_location"] = os.path.dirname(os.path.abspath(ffmpeg))
     if outdir:
         opts.update({
             "outtmpl": os.path.join(outdir, "%(title).80s-%(id)s.%(ext)s"),
@@ -46,7 +41,15 @@ def _ydl(settings, outdir: Optional[str] = None):
             "merge_output_format": "mp4",
             "postprocessors": [{"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"}],
         })
-    return yt_dlp.YoutubeDL(opts)
+    return opts
+
+
+def _ydl(settings, outdir: Optional[str] = None):
+    try:
+        import yt_dlp
+    except ImportError as e:  # pragma: no cover - depends on the image
+        raise JobError("E_PROCESSING_FAILED", "yt-dlp is not installed in this image") from e
+    return yt_dlp.YoutubeDL(_options(settings, outdir))
 
 
 def _size(f: dict) -> Optional[int]:
@@ -73,9 +76,32 @@ def _pick(info: dict, max_bytes: int) -> dict:
     return best
 
 
+# "4.9M views", "86K reactions", "1,2 ألف مشاهدة" ... these belong to the page, not to the file name.
+_COUNTER = re.compile(
+    r"\d+(?:[.,]\d+)?\s*[KMB]?\s*(?:views?|reactions?|likes?|comments?|shares?|plays?|watch(?:es|ed)?|مشاهدات?|مشاهدة|تفاعلات?|تفاعل|إعجابات?|تعليقات?)",
+    re.I,
+)
+_SITE_SUFFIX = re.compile(r"\s*[|•·\-–—]\s*(?:facebook|instagram|tiktok|youtube|twitter|x|reels?)\s*$", re.I)
+_HASHTAGS = re.compile(r"(?:^|\s)#[\w\u0600-\u06ff]+", re.U)
+
+
+def clean_title(raw: str) -> str:
+    """Turn a page title into a file name: drop view/reaction counters, site suffixes and hashtag runs."""
+    s = re.sub(r"[\x00-\x1f\x7f]", "", str(raw or "")).strip()
+    s = _COUNTER.sub(" ", s)
+    s = _HASHTAGS.sub("", s)
+    s = _SITE_SUFFIX.sub("", s)
+    s = re.sub(r"(?:\s*[·|•]\s*){2,}", " · ", s)   # separators left behind by the removed parts
+    s = re.sub(r"[·|•]+", " ", s)
+    s = re.sub(r"\s{2,}", " ", s).strip(" -–—_.·|•\t")
+    return s[:100]
+
+
 def _title(info: dict, ext: str) -> str:
-    name = re.sub(r"[\x00-\x1f\x7f]", "", str(info.get("title") or info.get("id") or "video")).strip() or "video"
-    name = re.sub(r'[\\/:*?"<>|]', "_", name)[:100]
+    cleaned = clean_title(str(info.get("title") or ""))
+    if not cleaned:  # a title that was only counters ("4.9M views · 86K reactions")
+        cleaned = clean_title(str(info.get("id") or "")) or "video"
+    name = re.sub(r'[\\/:*?"<>|]', "_", cleaned).strip() or "video"
     return name if name.lower().endswith("." + ext) else f"{name}.{ext}"
 
 

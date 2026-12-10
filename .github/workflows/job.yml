@@ -39,5 +39,5 @@ jobs:
           PIP_DISABLE_PIP_VERSION_CHECK: "1"
         run: python -m app.runner
       - uses: actions/upload-artifact@v4
-        if: ${{ inputs.dry_run == '1' }}
+        if: ${{ always() && inputs.dry_run == '1' }}
         with: { name: result, path: out, if-no-files-found: ignore }

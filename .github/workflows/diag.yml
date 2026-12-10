@@ -1,0 +1,20 @@
+name: diag
+on:
+  workflow_dispatch:
+    inputs:
+      url: { description: "url", required: true }
+      ua:  { description: "user agent", required: false, default: "" }
+run-name: diag
+jobs:
+  d:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: probe
+        env:
+          U: ${{ inputs.url }}
+          UA: ${{ inputs.ua }}
+        run: |
+          echo "no-ua:"; curl -s -o /dev/null -m 30 -w '%{http_code} %{content_type} %{size_download}\n' "$U" || echo "curl-fail"
+          echo "browser-ua:"; curl -s -o /dev/null -m 30 -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' -w '%{http_code} %{content_type} %{size_download}\n' "$U" || echo "curl-fail"
+          echo "aiohttp-ua:"; curl -s -o /dev/null -m 30 -A 'Python/3.12 aiohttp/3.14.5' -w '%{http_code} %{content_type} %{size_download}\n' "$U" || echo "curl-fail"

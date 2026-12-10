@@ -60,6 +60,12 @@ async def amain() -> str:
                 seen["msg"] = str(payload.get("message") or "")[:300]
         return await orig_cb(url, payload, retries)
     p.callback = cb
+    # signal a start immediately: the Worker's watchdog hands the job to the Render processor if nothing arrives
+    try:
+        await p.callback(raw["callback_url"], {"type": "progress", "job_id": job_id, "stage": "downloading",
+                                              "downloaded": 0, "total": 0, "speed": 0}, retries=3)
+    except Exception:
+        pass
     if dry:
         from . import server as srv
         os.makedirs(out_dir, exist_ok=True)

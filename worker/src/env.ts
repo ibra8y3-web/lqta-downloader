@@ -25,6 +25,11 @@ export interface Env {
   SEPARATOR_KEY?: string; // secret shared with the separator service
   TELEGRAM_API_BASE?: string; // tests only
   DOH_URL?: string; // tests only
+  ACTIONS_TOKEN?: string; // secret: fine-grained PAT, Actions write on the one repo
+  ACTIONS_REPO?: string; // "owner/repo" that holds the runner
+  ACTIONS_REF?: string; // branch the runner lives on
+  ACTIONS_WORKFLOW?: string; // workflow file name, default job.yml
+  ACTIONS_ENABLED?: string; // "true" turns the Actions path on; anything else keeps the processor
 }
 
 export const TG_URL_LIMIT = 20 * 1024 * 1024; // Telegram: 20 MB max when Telegram fetches a URL
@@ -49,6 +54,10 @@ export interface Config {
   tgDownloadLimit: number;
   publicUrl: string;
   dohUrl: string;
+  actionsRepo: string;
+  actionsRef: string;
+  actionsWorkflow: string;
+  actionsEnabled: boolean;
 }
 
 function num(v: string | undefined, d: number): number {
@@ -75,5 +84,9 @@ export function getConfig(env: Env): Config {
     publicUrl: (env.PUBLIC_URL ?? "").replace(/\/$/, ""),
     tgBase: (env.TELEGRAM_API_BASE || "https://api.telegram.org").replace(/\/$/, ""),
     dohUrl: env.DOH_URL || "https://cloudflare-dns.com/dns-query",
+    actionsRepo: (env.ACTIONS_REPO ?? "").trim(),
+    actionsRef: (env.ACTIONS_REF ?? "main").trim(),
+    actionsWorkflow: (env.ACTIONS_WORKFLOW ?? "job.yml").trim(),
+    actionsEnabled: env.ACTIONS_ENABLED === "true",
   };
 }

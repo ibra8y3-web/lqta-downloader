@@ -60,8 +60,11 @@ export async function runJob(env: Env, cfg: Config, jobId: string): Promise<void
     let checksum: string | null = null;
     let finalName = job.content_title ?? "file";
     if (mode === "processor") {
+      // First attempt tries the Actions runner; if the dispatch fails, or the runner never starts (the lease sweep
+      // re-queues the job and the attempt count grows), the same job goes to the Render processor exactly as before.
+      if (job.attempts <= 1 && await startActions(c)) return;
       await startProcessor(c);
-      return; // the processor reports back through /internal/job-result
+      return; // whichever ran reports back through /internal/job-result
     }
     if (mode === "separate") {
       await startSeparator(c);
@@ -408,6 +411,38 @@ async function ctxFor(env: Env, cfg: Config, job: Job): Promise<Ctx | null> {
   return { env, cfg, repo, tg: new Telegram(env, cfg), job, user, lang: user.language, notify: settings?.notifications_enabled !== 0 };
 }
 
+/** Dispatch one job id to the GitHub Actions runner. The body never travels through GitHub: the runner fetches it
+ * back from /internal/job/<id> with a signed request. Returns false when it did not dispatch, so the caller can fall
+ * back to the Render processor. */
+async function startActions(c: Ctx): Promise<boolean> {
+  const { cfg, env, job, repo } = c;
+  if (!cfg.actionsEnabled || !env.ACTIONS_TOKEN || !cfg.actionsRepo || !cfg.publicUrl) return false;
+  const name = escapeHtml(job.content_title ?? "file");
+  await status(c, t(c.lang, "processor_waking", { name }), cancelKb(c.lang, job.id));
+  try {
+    const res = await fetch(`https://api.github.com/repos/${cfg.actionsRepo}/actions/workflows/${cfg.actionsWorkflow}/dispatches`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json", accept: "application/vnd.github+json",
+        "x-github-api-version": "2022-11-28", authorization: `Bearer ${env.ACTIONS_TOKEN}`,
+      },
+      body: JSON.stringify({ ref: cfg.actionsRef, inputs: { job_id: job.id, dry_run: "0" } }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    res.body?.cancel().catch(() => {});
+    if (res.status !== 204) {
+      await repo.event(job.id, "actions_dispatch_failed", `HTTP ${res.status}`);
+      return false;
+    }
+  } catch (e) {
+    await repo.event(job.id, "actions_dispatch_failed", redact(String((e as Error)?.message ?? e)).slice(0, 120));
+    return false;
+  }
+  await repo.event(job.id, "actions_dispatched", "job id only");
+  await repo.progress(job.id, 0, job.total_bytes, null);
+  return true;
+}
+
 const PROCESSOR_BUSY_DELAY_MS = 20_000;
 
 /** Hand the job to the Render processor. It may be asleep: connection failures and 5xx become a retry with a "preparing worker" message. */
@@ -510,4 +545,28 @@ export async function handleProcessorCallback(request: Request, env: Env, cfg: C
     return Response.json({ ok: true });
   }
   return new Response("bad request", { status: 400 });
+}
+
+/** GET /internal/job/<id>: the runner's copy of the job body, signed with the processor key. The body is built from
+ * the job row, so GitHub only ever sees the id. */
+export async function handleJobFetch(request: Request, env: Env, cfg: Config): Promise<Response> {
+  const ts = request.headers.get("x-lqta-timestamp") ?? "";
+  const sig = request.headers.get("x-lqta-signature") ?? "";
+  const fresh = !!ts && !!sig && Math.abs(Date.now() - Number(ts)) <= 10 * 60_000;
+  const key = env.PROCESSOR_KEY;
+  if (!key || !cfg.publicUrl) return new Response("not configured", { status: 503 });
+  if (!fresh || !(await verifySignature(key, ts, "", sig))) return new Response("forbidden", { status: 403 });
+  const id = new URL(request.url).pathname.split("/").filter(Boolean).pop() ?? "";
+  const repo = new Repo(env.DB);
+  const job = await repo.getJob(id);
+  if (!job) return new Response("unknown job", { status: 404 });
+  if (job.status !== "downloading" && job.status !== "queued") return new Response("not running", { status: 409 });
+  const sd = JSON.parse(job.source_data || "{}");
+  const host = (() => { try { return new URL(job.canonical_url!).hostname; } catch { return ""; } })();
+  return Response.json({
+    job_id: job.id, url: job.canonical_url, chat_id: job.chat_id, filename: job.content_title,
+    operation: sd.operation ?? "none", max_bytes: cfg.processorMax,
+    callback_url: `${cfg.publicUrl}/internal/job-result`, category: sd.category ?? "other",
+    caption: host ? `\u{1F517} ${host}` : "", engine: sd.engine === true,
+  });
 }

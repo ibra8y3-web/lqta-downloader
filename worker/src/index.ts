@@ -3,7 +3,7 @@ import { handleUpdate } from "./bot";
 import { Repo } from "./db";
 import { Config, Env, getConfig } from "./env";
 import { redact } from "./errors";
-import { handleProcessorCallback, sweepJobs } from "./jobs";
+import { handleJobFetch, handleProcessorCallback, sweepJobs } from "./jobs";
 import { timingSafeEqual } from "./security";
 import { engineAdapter } from "./adapters/engine";
 
@@ -20,6 +20,7 @@ export default {
       }
       if (url.pathname === "/webhook" && request.method === "POST") return await webhook(request, env, cfg, ctx);
       if (url.pathname === "/internal/job-result" && request.method === "POST") return await handleProcessorCallback(request, env, cfg);
+      if (url.pathname.startsWith("/internal/job/") && request.method === "GET") return await handleJobFetch(request, env, cfg);
       if (url.pathname === "/admin" || url.pathname.startsWith("/admin/")) return await handleAdmin(request, env, cfg);
       return new Response("LQTA", { status: 200 });
     } catch (e) {

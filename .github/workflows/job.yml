@@ -1,5 +1,8 @@
 name: lqta-job
 on:
+  push:
+    branches: [actions-engine]
+    paths: ['test-job.json']
   workflow_dispatch:
     inputs:
       job:
@@ -21,10 +24,13 @@ jobs:
         with: { python-version: "3.12" }
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - run: pip install -r requirements.txt
+      - name: load test job on push
+        if: ${{ github.event_name == 'push' }}
+        run: echo "JOB_JSON=$(tr -d '\n' < test-job.json)" >> $GITHUB_ENV
       - name: run job
         env:
-          JOB_JSON: ${{ inputs.job }}
-          DRY_RUN: ${{ inputs.dry_run }}
+          JOB_JSON: ${{ inputs.job || env.JOB_JSON }}
+          DRY_RUN: ${{ inputs.dry_run || '1' }}
           PROCESSOR_KEY: ${{ secrets.PROCESSOR_KEY }}
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           MAX_BYTES: "52428800"
@@ -32,5 +38,5 @@ jobs:
           OUT_DIR: out
         run: python -m app.runner
       - uses: actions/upload-artifact@v4
-        if: ${{ inputs.dry_run == '1' }}
+        if: ${{ always() }}
         with: { name: out, path: out, if-no-files-found: warn }

@@ -1,19 +1,15 @@
 name: lqta-job
 on:
-  push:
-    branches: [actions-engine]
-    paths: ['test-job.json']
   workflow_dispatch:
     inputs:
-      job:
-        description: "job JSON (same body as POST /v1/jobs)"
+      job_id:
+        description: "job id only (the body is fetched by the runner, never passed here)"
         required: true
       dry_run:
-        description: "1 = skip Telegram upload, keep file as artifact"
+        description: "tests only: 1 = skip Telegram, keep result as artifact"
         required: false
         default: "0"
-concurrency:
-  group: lqta-${{ github.run_id }}
+run-name: lqta job
 jobs:
   run:
     runs-on: ubuntu-latest
@@ -23,20 +19,20 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
-      - run: pip install -r requirements.txt
-      - name: load test job on push
-        if: ${{ github.event_name == 'push' }}
-        run: echo "JOB_JSON=$(tr -d '\n' < test-job.json)" >> $GITHUB_ENV
+      - run: pip install -q -r requirements.txt
       - name: run job
         env:
-          JOB_JSON: ${{ inputs.job || env.JOB_JSON }}
-          DRY_RUN: ${{ inputs.dry_run || '1' }}
+          JOB_ID: ${{ inputs.job_id }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          JOBS_JSON: ${{ secrets.JOBS_JSON }}
+          JOB_FETCH_URL: ${{ secrets.JOB_FETCH_URL }}
           PROCESSOR_KEY: ${{ secrets.PROCESSOR_KEY }}
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           MAX_BYTES: "52428800"
           CONCURRENCY: "1"
           OUT_DIR: out
+          PIP_DISABLE_PIP_VERSION_CHECK: "1"
         run: python -m app.runner
       - uses: actions/upload-artifact@v4
-        if: ${{ always() }}
-        with: { name: out, path: out, if-no-files-found: warn }
+        if: ${{ inputs.dry_run == '1' }}
+        with: { name: result, path: out, if-no-files-found: ignore }

@@ -94,6 +94,17 @@ async def amain() -> str:
     return f"lqta-run: result={seen['type']} code={seen['code'] or '-'} bytes={seen['bytes']}"
 
 
-if __name__ == "__main__":
-    line = asyncio.run(amain())
+def _guard() -> int:
+    """One summary line, never a traceback: an exception message can carry the URL."""
+    try:
+        line = asyncio.run(amain())
+    except BaseException as e:
+        code = getattr(e, "code", None) or type(e).__name__
+        print(f"lqta-run: result=error code={code}")
+        return 1
     print(line)
+    return 0 if "result=failed" not in line else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(_guard())

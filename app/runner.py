@@ -46,7 +46,7 @@ async def amain() -> str:
     p = Processor(s)
     p.session = make_session(s.allow_private_networks, s.read_timeout)
     p.api = aiohttp.ClientSession(trust_env=False)
-    seen = {"type": "none", "code": "", "bytes": 0}
+    seen = {"type": "none", "code": "", "bytes": 0, "msg": ""}
     orig_cb = p.callback
 
     async def cb(url, payload, retries=1):
@@ -56,6 +56,8 @@ async def amain() -> str:
             seen["code"] = str(payload.get("code", ""))
             f = payload.get("file") or {}
             seen["bytes"] = int(f.get("bytes") or f.get("file_size") or 0) if isinstance(f, dict) else 0
+            if t == "failed":
+                seen["msg"] = str(payload.get("message") or "")[:300]
         return await orig_cb(url, payload, retries)
     p.callback = cb
     if dry:
@@ -91,6 +93,10 @@ async def amain() -> str:
     finally:
         await p.session.close()
         await p.api.close()
+    if dry and os.environ.get("TEST_DEBUG") == "1" and seen.get("msg"):
+        # tests only, my own sample URLs: the message goes to the artifact, never to the public log
+        with open(os.path.join(out_dir, "fail.txt"), "w") as f:
+            f.write(seen["msg"])
     return f"lqta-run: result={seen['type']} code={seen['code'] or '-'} bytes={seen['bytes']}"
 
 

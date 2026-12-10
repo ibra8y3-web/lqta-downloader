@@ -9,6 +9,10 @@ on:
         description: "tests only: 1 = skip Telegram, keep result as artifact"
         required: false
         default: "0"
+      test_debug:
+        description: "tests only: 1 = also save the failure message to the artifact"
+        required: false
+        default: "0"
 run-name: lqta job
 jobs:
   run:
@@ -31,6 +35,7 @@ jobs:
           MAX_BYTES: "52428800"
           CONCURRENCY: "1"
           OUT_DIR: out
+          TEST_DEBUG: ${{ inputs.test_debug }}
           PIP_DISABLE_PIP_VERSION_CHECK: "1"
         run: python -m app.runner
       - uses: actions/upload-artifact@v4

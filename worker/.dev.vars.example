@@ -1,0 +1,4 @@
+# Copy to .dev.vars for `wrangler dev` (git-ignored). Names only, never commit real values.
+BOT_TOKEN=
+WEBHOOK_SECRET=
+ADMIN_PASSWORD_HASH=

@@ -1,0 +1,32 @@
+{
+  // LQTA on Cloudflare Workers + D1 (free plan). No R2, no Queues, no paid service.
+  "name": "lqta",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "lqta",
+      // Placeholder. Run `wrangler d1 create lqta` (free) and paste the real id here before deploying.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "triggers": { "crons": ["* * * * *"] },
+  "vars": {
+    "ENVIRONMENT": "production",
+    "BOT_USERNAME": "",
+    "ADMIN_TELEGRAM_IDS": "",
+    "ADMIN_USERNAME": "admin",
+    "URL_SEND_MAX_BYTES": "20971520",
+    "PROXY_MAX_BYTES": "20971520",
+    "STREAM_MAX_BYTES": "47185920",
+    "MAX_JOB_ATTEMPTS": "3",
+    "PROGRESS_INTERVAL_MS": "3000",
+    "JOB_RETENTION_DAYS": "90",
+    "ALLOW_PRIVATE_NETWORKS": "false"
+  }
+  // Secrets (never in this file): BOT_TOKEN, WEBHOOK_SECRET, ADMIN_PASSWORD_HASH
+  // set with: wrangler secret put <NAME>
+}

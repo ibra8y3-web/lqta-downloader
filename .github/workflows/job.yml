@@ -1,0 +1,36 @@
+name: lqta-job
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "job JSON (same body as POST /v1/jobs)"
+        required: true
+      dry_run:
+        description: "1 = skip Telegram upload, keep file as artifact"
+        required: false
+        default: "0"
+concurrency:
+  group: lqta-${{ github.run_id }}
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: pip install -r requirements.txt
+      - name: run job
+        env:
+          JOB_JSON: ${{ inputs.job }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          PROCESSOR_KEY: ${{ secrets.PROCESSOR_KEY }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          MAX_BYTES: "52428800"
+          CONCURRENCY: "1"
+          OUT_DIR: out
+        run: python -m app.runner
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.dry_run == '1' }}
+        with: { name: out, path: out, if-no-files-found: warn }

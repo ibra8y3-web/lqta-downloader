@@ -1,32 +1,42 @@
 {
-  // LQTA on Cloudflare Workers + D1 (free plan). No R2, no Queues, no paid service.
+  "$schema": "node_modules/wrangler/config-schema.json",
   "name": "lqta",
   "main": "src/index.ts",
   "compatibility_date": "2026-08-01",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "lqta",
-      // Placeholder. Run `wrangler d1 create lqta` (free) and paste the real id here before deploying.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "b7694e2e-706a-47cb-8ab2-0f8c927e951c",
       "migrations_dir": "migrations"
     }
   ],
-  "triggers": { "crons": ["* * * * *"] },
+  "triggers": {
+    "crons": [
+      "* * * * *"
+    ]
+  },
   "vars": {
-    "ENVIRONMENT": "production",
-    "BOT_USERNAME": "",
-    "ADMIN_TELEGRAM_IDS": "",
+    "ADMIN_TELEGRAM_IDS": "1857967143",
     "ADMIN_USERNAME": "admin",
-    "URL_SEND_MAX_BYTES": "20971520",
-    "PROXY_MAX_BYTES": "20971520",
-    "STREAM_MAX_BYTES": "47185920",
-    "MAX_JOB_ATTEMPTS": "3",
-    "PROGRESS_INTERVAL_MS": "3000",
+    "ALLOW_PRIVATE_NETWORKS": "false",
+    "BOT_USERNAME": "LqtaLoaderBot",
+    "ENVIRONMENT": "production",
     "JOB_RETENTION_DAYS": "90",
-    "ALLOW_PRIVATE_NETWORKS": "false"
+    "MAX_JOB_ATTEMPTS": "3",
+    "PROCESSOR_URL": "https://lqta-downloader.onrender.com",
+    "PROGRESS_INTERVAL_MS": "3000",
+    "PROXY_MAX_BYTES": "20971520",
+    "PUBLIC_URL": "https://lqta.ly5301679.workers.dev",
+    "STREAM_MAX_BYTES": "47185920",
+    "URL_SEND_MAX_BYTES": "20971520",
+    "ACTIONS_REPO": "ibra8y3-web/lqta-downloader",
+    "ACTIONS_REF": "actions-engine",
+    "ACTIONS_WORKFLOW": "job.yml",
+    "ACTIONS_ENABLED": "false",
+    "LEASE_MS": "60000"
   }
-  // Secrets (never in this file): BOT_TOKEN, WEBHOOK_SECRET, ADMIN_PASSWORD_HASH
-  // set with: wrangler secret put <NAME>
 }

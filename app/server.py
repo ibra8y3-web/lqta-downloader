@@ -124,6 +124,12 @@ class Processor:
                     final_url, ctype, size, sha = await download(self.session, job["url"], src, max_bytes=job["max_bytes"],
                                                                  allow_private=self.s.allow_private_networks, progress=on_progress)
                 filename = safe_name(job.get("filename") or os.path.basename(final_url.split("?")[0]) or "file")
+                if job.get("engine"):
+                    # the engine may have re-encoded the file (webm/vp9 -> h264 mp4); the name must follow the real
+                    # container or the content check below rejects a perfectly good download
+                    real_ext = os.path.splitext(src)[1].lower()
+                    if real_ext and not filename.lower().endswith(real_ext):
+                        filename = (filename.rsplit(".", 1)[0] if "." in filename else filename) + real_ext
                 media.check_content(src, filename)
                 await report("processing")
                 hb = asyncio.create_task(heartbeat())

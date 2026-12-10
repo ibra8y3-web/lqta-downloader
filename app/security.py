@@ -79,7 +79,13 @@ class SafeResolver(AbstractResolver):
         pass
 
 
+# hosts behind a CDN answer aiohttp's default User-Agent with 403; a plain browser string is enough to be served
+BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+              "Chrome/131.0.0.0 Safari/537.36")
+
+
 def make_session(allow_private: bool, read_timeout: int) -> aiohttp.ClientSession:
     conn = aiohttp.TCPConnector(resolver=SafeResolver(allow_private), use_dns_cache=False)
     return aiohttp.ClientSession(connector=conn, trust_env=False,
+                                 headers={"User-Agent": BROWSER_UA, "Accept": "*/*"},
                                  timeout=aiohttp.ClientTimeout(total=None, connect=20, sock_connect=20, sock_read=read_timeout))
